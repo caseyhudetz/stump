@@ -84,7 +84,7 @@ const plantings = [
   console.log('  warned in sheet  :', (await p.$eval('#pitsheet .act.knows', e=>e.textContent.replace(/\s+/g,' ').trim())));
   console.log('  request pins     :', await p.evaluate(()=>document.querySelectorAll('#map .pin.plant.near').length));
   console.log('  lines to them    :', await p.evaluate(()=>
-    [...document.querySelectorAll('#map path')].filter(x=>(x.getAttribute('stroke')||'').toLowerCase()==='#c87a16').length));
+    [...document.querySelectorAll('#map path')].filter(x=>(x.getAttribute('stroke')||'').toLowerCase()==='#e58a00').length));
   await p.click('#pitsheet .dupwarn'); await p.waitForTimeout(900);
   console.log('  frames them all  :', await p.evaluate(()=>{
     const b = map.getBounds();
