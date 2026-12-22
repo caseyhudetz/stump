@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Stump — parkway tree check</title>
+<title>Stump: find the missing street trees</title>
+<meta name="description" content="Spots in Chicago's 44th Ward where the city closed a tree-removal request and nobody has asked for a new tree.">
 <meta name="theme-color" content="#FFFFFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -894,6 +895,8 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
 }
 .linkish{font:inherit;color:var(--ink);background:none;border:0;padding:0;
   cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.guest.intro b{font-weight:600}
+.guest.intro .mini{display:flex;margin-top:.7rem;width:100%}
 .guest{
   background:var(--wash);border-radius:var(--radius-md);
   padding:.85rem .9rem;margin-bottom:1rem;
@@ -964,7 +967,7 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
         </div>
         <!-- .plants swaps the key over when the planting-request filter is on -->
         <div class="legend" id="legend">
-          <span class="lsite"><i class="pin open"></i>Not checked</span>
+          <span class="lsite"><i class="pin open"></i>Tree missing?</span>
           <span class="lsite"><i class="pin done"></i>Checked</span>
           <span class="lplant"><i class="pin plant"></i>Requested, not planted</span>
           <span><i class="pin me"></i>You</span>
@@ -1063,9 +1066,12 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
 /* ============================================================
    CONFIG
    ============================================================ */
-const HOME = { lat: 41.94526, lng: -87.64688, label: '659 W Cornelia' };
+/* Where "closest" is measured from until the phone says where it is: the
+   middle of the neighborhood, at Broadway and Belmont. This file is public, so
+   it never holds anyone's address. */
+const CENTER = { lat: 41.9400, lng: -87.6443 };
 /* The map opens on the neighbourhood, not on one house: roughly Diversey to
-   Irving Park, the lake to Ashland. Framing home put half the ward off screen. */
+   Irving Park, the lake to Ashland. Framing one address put half the ward off screen. */
 const EAST_LAKEVIEW = [[41.9325, -87.6585], [41.9590, -87.6360]];
 const WARD = 44;
 const SODA = 'https://data.cityofchicago.org/resource/v6vf-nfxy.json';
@@ -1626,6 +1632,7 @@ let fixingAddr = null;  // spot task whose looked-up address is being corrected
 let shotFor = null;     // site the picker was opened for
 let lastUndo = null;     // {id, address, prev} so an undo can be taken back
 let reporter = '';       // optional name, so shared reports say who checked
+let intro = false;       // first time on this device, until dismissed
 let guest = false;       // arrived through someone else's share link
 
 const stateOf = s => (marks[s.id] && marks[s.id].state) || 'open';
@@ -1644,8 +1651,8 @@ function filtered(){
   const q = query.trim().toLowerCase();
   let list = SITES.filter(s => !q || s.address.toLowerCase().includes(q));
   if (show !== 'all') list = list.filter(s => stateOf(s) === show);
-  // "closest" means closest to you when we know where you are, home otherwise
-  const from = me || HOME;
+  // "closest" means closest to you when we know where you are, the middle otherwise
+  const from = me || CENTER;
   if (sort === 'near')      list.sort((a,b) => miles(from,a) - miles(from,b));
   else if (sort === 'new')  list.sort((a,b) => (b.closed||'').localeCompare(a.closed||''));
   else                      list.sort((a,b) => a.sortKey.localeCompare(b.sortKey));
@@ -1659,7 +1666,7 @@ const PILL = { open:['',''], none:['none','No tree'], req:['req','Filed'],
 function filteredPlants(){
   const q = query.trim().toLowerCase();
   const list = PLANTS.filter(p => !q || p.address.toLowerCase().includes(q));
-  const from = me || HOME;
+  const from = me || CENTER;
   if (sort === 'near')      list.sort((a,b) => miles(from,a) - miles(from,b));
   else if (sort === 'new')  list.sort((a,b) => (b.at||'').localeCompare(a.at||''));
   else                      list.sort((a,b) => a.sortKey.localeCompare(b.sortKey));
@@ -1728,7 +1735,7 @@ function renderBrowse(){
     return `<button class="row" data-open="${esc(s.id)}">
       <span class="rmain">
         <span class="raddr">${esc(s.address)}</span>
-        <span class="rmeta">${s.closed ? `Removal closed ${ago(s.closed)}` : 'Added from a photo'} · ${miles(HOME,s).toFixed(2)} mi from home${
+        <span class="rmeta">${s.closed ? `Removal closed ${ago(s.closed)}` : 'Added from a photo'} ${me ? ` · ${miles(me,s).toFixed(2)} mi away` : ''}${
           dup ? ` · <b class="dflag">request nearby</b>` : ''}</span>
       </span>
       ${label ? `<span class="pill ${cls}">${label}</span>` : ''}
@@ -1981,7 +1988,7 @@ function factsList(s){
         ${st === 'none' && when ? `<div class="fact"><dt>Gap confirmed</dt><dd>${longDate(when)}${
           m && m.by ? ' · '+esc(m.by) : ''}</dd></div>` : ''}
         ${s.zip ? `<div class="fact"><dt>ZIP</dt><dd>${esc(s.zip)}</dd></div>` : ''}
-        <div class="fact"><dt>From ${me ? 'you' : 'home'}</dt><dd>${(me?miles(me,s):miles(HOME,s)).toFixed(2)} mi</dd></div>
+        ${me ? `<div class="fact"><dt>From you</dt><dd>${miles(me,s).toFixed(2)} mi</dd></div>` : ''}
       </dl>
     </div>`;
 }
@@ -3117,6 +3124,12 @@ function repaint(){
          Your reports go to the shared list.<br>
          Reporting as <b>${reporter ? esc(reporter) : 'anonymous'}</b> ·
          <button class="linkish js-setname">${reporter ? 'change' : 'add your name'}</button></div>`
+    : intro
+    ? `<div class="guest intro"><b>Each dot is a spot where the city closed a tree-removal request
+         and nobody has asked for a new tree.</b>
+         Tap a dot near you, look at the strip by the curb and say whether a tree
+         is there. Answers go on a list shared with everyone who uses Stump.
+         <button class="mini fill js-introok">Got it</button></div>`
     : '';
   $('#browse').hidden = !(tab === 'browse' && !detailId);
   $('#detail').hidden = !(tab === 'browse' && detailId);
@@ -3287,6 +3300,7 @@ document.addEventListener('click', async e => {
 
   if (e.target.closest('#findme')){ findMe(); return; }
 
+  if (e.target.closest('.js-introok')){ intro = false; repaint(); return; }
   if (e.target.closest('#clearfilters')){
     query = ''; sort = 'street'; show = 'all';
     const box = $('#q'); if (box) box.value = '';
@@ -3651,6 +3665,7 @@ function fallbackCopy(text, done){
     const firstVisit = !(await Store.get('stump.visited'));
     await Store.set('stump.visited', new Date().toISOString());
     const want = new URLSearchParams(location.search).get('site');
+    intro = firstVisit && !want;
     if (want){
       guest = firstVisit;
       if (byId(want)) detailId = want;
