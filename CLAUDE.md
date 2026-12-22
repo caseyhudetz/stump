@@ -32,6 +32,9 @@ bundle time. Hence the guarded `module.exports` at the bottom rather than an
 --dry-run`. Wrangler is a devDependency now, so a broken import is caught
 here rather than by a failed deploy.
 
+## Design
+Uses the shared Lakeview design system. The block between `lakeview:start` and `lakeview:end` in the page's `<style>` is a copy of `design/lakeview.css` in `caseyhudetz/lab-template`. Do not edit the copy: change the source, then replace the block. App styles go below it and use its variables rather than raw hex values.
+
 ## Deploying
 
 Cloudflare's **Git integration** deploys on push to `main`. It is bound to an
