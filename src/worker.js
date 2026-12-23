@@ -197,18 +197,27 @@ async function handleMarks(request, env) {
 
 /* ---------- the wider pull, for the patterns report ----------
    The watch only needs six months. Asking whether saplings survive needs
-   every tree request the city has for this ward, which is a different
-   query and a much larger one — hence its own function and its own cap. */
+   every planting and removal the city has for this ward, which is a different
+   query and a larger one — hence its own function and its own cap.
+
+   Only those two types, by name. This used to match '%Tree%', which made the
+   city search every row it has and send back thousands of trim and debris
+   requests the report never read; on a slow day the page never loaded. The
+   answer is also kept for an hour, since the city publishes overnight. */
 const PATTERN_LIMIT = 50000;
 
 async function allTreeWork(){
   const u = new URL(SODA);
   u.searchParams.set('$select',
     'sr_number,sr_type,status,created_date,closed_date,street_number,' +
-    'street_direction,street_name,street_type,latitude,longitude');
-  u.searchParams.set('$where', `ward=${WARD} AND sr_type like '%Tree%'`);
+    'street_direction,street_name,street_type,latitude,longitude,duplicate');
+  u.searchParams.set('$where',
+    `ward=${WARD} AND sr_type in('Tree Planting Request','Tree Removal Inspection')`);
   u.searchParams.set('$limit', String(PATTERN_LIMIT));
-  const res = await fetch(u, { headers: { accept: 'application/json' } });
+  const res = await fetch(u, {
+    headers: { accept: 'application/json' },
+    cf: { cacheTtlByStatus: { '200-299': 3600, '300-599': 0 }, cacheEverything: true }
+  });
   if (!res.ok) throw new Error('Chicago open data returned ' + res.status);
   const rows = await res.json();
   // hitting the cap would silently truncate the analysis, so say so
@@ -261,7 +270,8 @@ function patternsPage(r, origin){
 </style>
 <h1>Short lives</h1>
 <p class="lede">Trees the city planted, and then was asked to take out again.
-  ${r.rows.toLocaleString()} tree requests in the 44th Ward.${
+  ${r.rows.toLocaleString()} planting and removal requests in the 44th Ward,
+  ${r.setAside.toLocaleString()} of them repeats or canceled and left out below.${
   r.truncated ? ' <b>Truncated — the query hit its limit, so this is incomplete.</b>' : ''}</p>
 
 <div class="caveat"><b>Read these as leads, not findings.</b> 311 has no tree
@@ -291,8 +301,8 @@ ${r.cohorts.length ? `<table>
   rows old enough to have finished that window.</p>` : '<p class="none">No completed plantings found.</p>'}
 
 <h2>Addresses that have lost more than one</h2>
-<p class="lede">No planting-to-removal matching here at all — just places the city
-  has been called out to twice or more. The least assumption-laden thing in this
+<p class="lede">No planting-to-removal matching here at all — just places where the
+  city has closed two or more separate removal requests. The least assumption-laden thing in this
   report, and the most worth walking to.</p>
 ${r.repeatLosses.length ? `<table>
   <tr><th>Where</th><th>Lost</th><th>When</th></tr>
@@ -318,8 +328,8 @@ ${r.repeatLosses.length ? `<table>
   The city's street tree inventory can, and pairing the two is the next step if
   any of this looks worth chasing.</div>
 
-<p class="foot"><a href="${esc(origin)}/">← Stump</a> · computed live from the
-  city's 311 data, nothing stored</p>`;
+<p class="foot"><a href="${esc(origin)}/">← Stump</a> · worked out from the
+  city's 311 data, refreshed hourly</p>`;
 }
 
 const SEEN_KEY = 'watched:v1';
@@ -346,11 +356,11 @@ async function cityLists(){
     soda(
       `ward=${WARD} AND sr_type='Tree Removal Inspection' AND status='Completed' ` +
       `AND closed_date > '${from}T00:00:00' AND latitude IS NOT NULL`,
-      'sr_number,street_number,street_direction,street_name,street_type,zip_code,latitude,longitude,closed_date,created_date'
+      'sr_number,street_number,street_direction,street_name,street_type,zip_code,latitude,longitude,closed_date,created_date,duplicate'
     ),
     soda(
-      `ward=${WARD} AND sr_type='Tree Planting Request' AND created_date > '2023-01-01T00:00:00'`,
-      'sr_number,street_number,street_direction,street_name,street_type,latitude,longitude,created_date,closed_date,status'
+      `ward=${WARD} AND sr_type='Tree Planting Request' AND (created_date > '2023-01-01T00:00:00' OR status='Open')`,
+      'sr_number,street_number,street_direction,street_name,street_type,latitude,longitude,created_date,closed_date,status,duplicate'
     )
   ]);
 }
@@ -378,17 +388,27 @@ const longDate = iso => {
 
 function mailFor(pits, origin){
   const one = pits.length === 1;
-  const subject = `Stump · ${pits.length} new empty pit${one ? '' : 's'} in the 44th Ward`;
+  const subject = `Stump · ${pits.length} new spot${one ? '' : 's'} to check in the 44th Ward`;
   const lines = pits.map(s =>
     `${s.address}\n  removal ${s.id}, closed ${longDate(s.closed)}\n  ${origin}/?site=${encodeURIComponent(s.id)}`);
   const body =
-    `${one ? 'A tree has' : pits.length + ' trees have'} come out with no planting ` +
-    `request anywhere near${one ? ' it' : ' them'}.\n\n` +
+    // closed is what the record says; whether a tree is gone is what the
+    // visit is for, and a good share of visits find one standing
+    `The city closed ${one ? 'a tree removal request' : pits.length + ' tree removal requests'} ` +
+    `with no planting request anywhere near${one ? ' it' : ' them'}.\n\n` +
     lines.join('\n\n') +
     `\n\nGo and look, then say what you found. If the pit is empty the app ` +
     `writes the 311 wording for you.\n`;
   return { subject, body };
 }
+
+const firstMail = (pits, origin) => ({
+  subject: `Stump · watching ${pits.length} empty pit${pits.length === 1 ? '' : 's'}`,
+  body: `The nightly watch is on.\n\nRight now ${pits.length} pit${pits.length === 1 ? ' has' : 's have'} ` +
+    `no planting request nearby and no answer from you yet. You will not get a list of ` +
+    `those — they are already in the app, at ${origin}/.\n\n` +
+    `From tomorrow you will hear from me only when a new one appears.\n`
+});
 
 const canSend = env => Boolean(env.RESEND_API_KEY && env.NOTIFY_TO);
 
@@ -494,12 +514,8 @@ async function runWatch(env, origin){
      that cannot be checked without actually sending. */
   let sent = false;
   if (first){
-    sent = await sendMail(env,
-      `Stump · watching ${pits.length} empty pit${pits.length === 1 ? '' : 's'}`,
-      `The nightly watch is on.\n\nRight now ${pits.length} pit${pits.length === 1 ? ' has' : 's have'} ` +
-      `no planting request nearby and no answer from you yet. You will not get a list of ` +
-      `those — they are already in the app, at ${origin}/.\n\n` +
-      `From tomorrow you will hear from me only when a new one appears.\n`);
+    const { subject, body } = firstMail(pits, origin);
+    sent = await sendMail(env, subject, body);
   } else if (fresh.length){
     const { subject, body } = mailFor(fresh, origin);
     sent = await sendMail(env, subject, body);
@@ -577,11 +593,15 @@ export default {
       try {
         const { pits } = await pitsWorthAVisit(env);
         const raw = env.MARKS ? await env.MARKS.get(SEEN_KEY) : null;
-        let known = [];
-        try { known = raw ? (JSON.parse(raw).ids || []) : []; } catch { known = []; }
+        /* The same reading of the seen list the real run makes: one that was
+           never seeded counts for nothing, and the next mail is the
+           introduction. This used to subtract it anyway and promise a list
+           that the real run would not have sent. */
+        let seen = null;
+        try { seen = raw ? JSON.parse(raw) : null; } catch { seen = null; }
+        const seeded = Boolean(seen && Array.isArray(seen.ids) && seen.seeded === true);
+        const known = seeded ? seen.ids : [];
         const fresh = pits.filter(s => !known.includes(s.id));
-        let seeded = false;
-        try { seeded = raw ? JSON.parse(raw).seeded === true : false; } catch { seeded = false; }
         return json({
           dryRun: true,
           configured: canSend(env),
@@ -590,7 +610,8 @@ export default {
           seeded,
           watching: pits.length,
           alreadyTold: seeded ? known.length : 0,
-          wouldSend: fresh.length ? mailFor(fresh, origin) : null,
+          wouldSend: !seeded ? firstMail(pits, origin)
+            : fresh.length ? mailFor(fresh, origin) : null,
           pits: fresh.map(s => ({ id: s.id, address: s.address, closed: s.closed })),
           // add ?test=1 to send one now, or ?run=1 to do the cron's job early
           diagnostics: diagnose(env)

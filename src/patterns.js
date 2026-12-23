@@ -29,6 +29,11 @@ const MONTH = 30.44 * 86400000;
 const isRemoval = t => /removal/i.test(t || '');
 const isPlanting = t => /planting/i.test(t || '');
 const isDone = s => /^completed/i.test(s || '');
+/* Rows that are not a separate event. The city keeps a second report of the
+   same tree as its own row, flagged duplicate, and keeps requests it threw
+   out as Canceled. Counting either one turned a single tree reported twice
+   into an address that had "lost two". */
+const counts = r => !Match.isRepeat(r) && !/^cancel/i.test(r.status || '');
 const months = (a, b) => (Date.parse(b) - Date.parse(a)) / MONTH;
 
 /* What tree work the city actually records here. Printed before anything
@@ -40,7 +45,7 @@ function census(rows){
     const t = r.sr_type || '(none)';
     const c = by[t] || (by[t] = { type: t, n: 0, open: 0, first: '', last: '' });
     c.n++;
-    if (!isDone(r.status) && !/closed/i.test(r.status || '')) c.open++;
+    if (/^open/i.test(r.status || '')) c.open++;
     const d = (r.created_date || '').slice(0, 10);
     if (d && (!c.first || d < c.first)) c.first = d;
     if (d && (!c.last || d > c.last)) c.last = d;
@@ -130,7 +135,8 @@ function cohorts(rows){
 function repeatLosses(rows){
   const by = {};
   for (const r of rows){
-    if (!isRemoval(r.sr_type)) continue;
+    // a request still open, or one the city closed as canceled, is not a loss
+    if (!isRemoval(r.sr_type) || !isDone(r.status)) continue;
     const k = Match.normAddr(r); if (!k) continue;
     const c = by[k] || (by[k] = { address: '', n: 0, when: [] });
     c.address = r.street_number + ' ' +
@@ -145,13 +151,15 @@ function repeatLosses(rows){
 
 function report(rows, opts){
   const o = opts || {};
+  const real = rows.filter(counts);
   return {
     rows: rows.length,
+    setAside: rows.length - real.length,
     truncated: Boolean(o.truncated),
     census: census(rows),
-    shortLives: shortLives(rows, o.within || 36),
-    cohorts: cohorts(rows),
-    repeatLosses: repeatLosses(rows)
+    shortLives: shortLives(real, o.within || 36),
+    cohorts: cohorts(real),
+    repeatLosses: repeatLosses(real)
   };
 }
 

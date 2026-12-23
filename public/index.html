@@ -912,6 +912,27 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
 @keyframes sp{to{transform:rotate(360deg)}}
 .note{font-family:var(--font-body);font-size:0.875rem;color:var(--dim);
   line-height:1.5;border-top:1px solid var(--line);margin-top:1.6rem;padding-top:1rem}
+
+/* ---------- a wider window ----------
+   The map takes the whole window. Anything you read keeps a readable
+   measure, and the bottom card becomes a card in the corner: stretched
+   across a monitor it hid the map to hold two buttons. */
+@media (min-width:800px){
+  .app{max-width:none}
+  .scroller,.dock,.browsefit #list{
+    padding-left:max(1.1rem,calc((100% - 38rem)/2));
+    padding-right:max(1.1rem,calc((100% - 38rem)/2));
+  }
+  .guest{max-width:38rem}
+  .pitsheet{
+    left:1.75rem;right:auto;width:26rem;
+    border:1px solid var(--line);border-bottom:0;
+  }
+  .card-up .mapctls{transform:none}
+  .card-full .mapctls{opacity:1;pointer-events:auto}
+  .sheetwrap{justify-content:center}
+  .sheet{max-width:32rem}
+}
 </style>
 </head>
 <body>
@@ -1041,7 +1062,8 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
       <p class="note">
         Data: Chicago 311 service requests, queried live from the city open data portal.
         A site appears when a Tree Removal Inspection closed as Completed in the last six
-        months and no Tree Planting Request has been filed at that address since.
+        months and no Tree Planting Request has been filed at that address since the
+        removal was asked for.
         Anything you have reported stays on the list after that, so filing a request
         does not erase the record of having filed it.<br>
         <span id="storagenote">Your reports are stored on this device.</span><br>
@@ -1289,11 +1311,11 @@ async function loadSites(){
     soda(
       `ward=${WARD} AND sr_type='Tree Removal Inspection' AND status='Completed' `+
       `AND closed_date > '${REMOVALS_SINCE}T00:00:00' AND latitude IS NOT NULL`,
-      'sr_number,street_number,street_direction,street_name,street_type,zip_code,latitude,longitude,closed_date,created_date'
+      'sr_number,street_number,street_direction,street_name,street_type,zip_code,latitude,longitude,closed_date,created_date,duplicate'
     ),
     soda(
-      `ward=${WARD} AND sr_type='Tree Planting Request' AND created_date > '2023-01-01T00:00:00'`,
-      'sr_number,street_number,street_direction,street_name,street_type,latitude,longitude,created_date,closed_date,status'
+      `ward=${WARD} AND sr_type='Tree Planting Request' AND (created_date > '2023-01-01T00:00:00' OR status='Open')`,
+      'sr_number,street_number,street_direction,street_name,street_type,latitude,longitude,created_date,closed_date,status,duplicate'
     )
   ]);
 
@@ -1323,15 +1345,14 @@ async function loadSites(){
    requests here normally take. Both are in the data the app already pulls,
    so it works them out rather than guessing at a rule.
 
-   The duplicate share is worth having too: a status vocabulary that
-   contains "Dup" is a system that merges repeat requests rather than
-   counting them. */
+   The city merges repeat requests and marks them with a duplicate flag, not
+   in the status, so that is what gets left out of the wait. */
 function plantStats(rows){
   const days = [];
   let dup = 0;
   for (const r of rows || []){
-    if (/dup/i.test(r.status || '')) dup++;
-    if (!/^completed/i.test(r.status || '') || /dup/i.test(r.status || '')) continue;
+    if (isRepeat(r)){ dup++; continue; }
+    if (!/^completed/i.test(r.status || '')) continue;
     const a = Date.parse(r.created_date), b = Date.parse(r.closed_date);
     if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) continue;
     days.push((b - a) / 86400000);
@@ -2791,7 +2812,7 @@ function trailSteps(s){
   const out = [];
 
   if (s.closed) out.push({ who:'city', at:s.closed,
-    what:'City removed the tree', detail: String(s.id).startsWith('spot:') ? '' : s.id });
+    what:'City closed the removal request', detail: String(s.id).startsWith('spot:') ? '' : s.id });
 
   for (const e of (m.log || [])){
     if (!TRAIL_SAID[e.s]) continue;
