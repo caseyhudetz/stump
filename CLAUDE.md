@@ -114,10 +114,10 @@ a supported state, logged, not a failure.
 
 ## Short lives — `/api/patterns`
 
-Computed live, nothing stored, rendered as a page because it is meant to be
+Computed from a city response cached for an hour, rendered as a page because it is meant to be
 read. Three things, in descending order of how much you can trust them:
 
-- **Repeat losses** — addresses with two or more removals. No matching of a
+- **Repeat losses** — addresses with two or more completed, non-duplicate removals. No matching of a
   planting to a removal at all, so almost nothing can go wrong with it.
 - **Cohorts** — completed plantings per year, and how many of those addresses
   saw a removal within 1/2/3 years. Has a denominator, so it is a rate.
@@ -151,8 +151,12 @@ npm *is* reachable. Consequences:
 ## Data
 
 **Source.** Chicago 311 via SODA (`data.cityofchicago.org/resource/v6vf-nfxy`),
-ward 44. Sites are Tree Removal Inspections, closed, minus addresses that
-already have a Tree Planting Request. Planting requests are pulled whole
+ward 44. Sites are Tree Removal Inspections, closed, minus addresses with a
+Tree Planting Request that is open or was filed after the removal was *asked
+for*. Not after it closed: the city closes removals in bulk, sometimes after
+the replacement is planted. A closed removal is paperwork, not proof a tree
+is gone. Repeat reports carry `duplicate: true` (the status never says so)
+and requests can be `Canceled`; neither is a separate event. Planting requests are pulled whole
 (open and closed) — the ward's median wait and the duplicate rate are
 computed from them, not assumed.
 

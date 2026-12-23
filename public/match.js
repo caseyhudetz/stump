@@ -105,12 +105,20 @@ function nearbyIn(site, plants, limit){
     .slice(0, limit || 4);
 }
 
+/* The city's own flag for a second report of the same thing. */
+const isRepeat = r => r.duplicate === true;
+const outranks = (a, b) => isRepeat(a) !== isRepeat(b)
+  ? !isRepeat(a) : String(a.sr_number) < String(b.sr_number);
+
 /* The whole rule, in one place: given the city's two lists, which removals
    are still empty pits and which have already been answered.
 
    A pit is answered when a planting request sits at its exact address and
-   was filed after the removal closed — or is open now, whichever the data
-   shows. Everything else is a site to go and look at.
+   is open now, or was filed after the removal was *asked for*. Not after it
+   was closed: people often file both in one sitting, and the city can close
+   the removal paperwork months later, in bulk, after the new tree is already
+   in. Measuring from the closing date put replanted spots on the map as
+   empty. Everything else is a site to go and look at.
 
    `confirmed` is not a leftover: a site leaves the live list the moment a
    request exists at its address, which is exactly what filing one does, so
@@ -125,14 +133,19 @@ function splitSites(removals, plantings){
   const byAddr = {};
   for (const r of removals || []){
     const k = normAddr(r); if (!k || !r.closed_date) continue;
-    if (!byAddr[k] || r.closed_date > byAddr[k].closed_date) byAddr[k] = r;
+    const cur = byAddr[k];
+    /* A repeat report is often closed in the same second as the original.
+       Your answers are stored under the SR number, so which row wins must
+       not depend on the order the city happens to return them in. */
+    if (!cur || r.closed_date > cur.closed_date ||
+        (r.closed_date === cur.closed_date && outranks(r, cur))) byAddr[k] = r;
   }
 
   const sites = [], confirmed = {};
   for (const k in byAddr){
     const r = byAddr[k];
     const asked = (plant[k] || [])
-      .filter(p => p.created_date > r.closed_date || isOpenRequest(p))
+      .filter(p => p.created_date > (r.created_date || r.closed_date) || isOpenRequest(p))
       .sort((a, b) => (a.created_date || '').localeCompare(b.created_date || ''));
     const site = siteFrom(r);
     if (asked.length){
@@ -162,5 +175,5 @@ function unaskedPits(removals, plantings){
    see the note at the top. */
 if (typeof module !== 'undefined' && module.exports){
   module.exports = { FT_PER_MI, DUP_FT, DUP_NUMBERS, rad, milesBetween, normAddr,
-    titleCase, siteFrom, plantFrom, isOpenRequest, nearbyIn, splitSites, unaskedPits };
+    titleCase, siteFrom, plantFrom, isOpenRequest, isRepeat, nearbyIn, splitSites, unaskedPits };
 }

@@ -95,3 +95,33 @@ const junk = Patterns.report([{ sr_type: PLANT, status: 'Completed', closed_date
 console.log('  survives      :', JSON.stringify({ short: junk.shortLives.length,
   repeats: junk.repeatLosses.length, cohortRows: junk.cohorts.length }),
   '(the cohort still counts the planting; it just has no address to match)');
+
+console.log('\n=== one tree reported twice is one tree ===');
+const twice = Patterns.report([
+  row({ sr:'R-800a', type:PULL, num:800, st:'Reta', made:'2024-05-05' }),
+  { ...row({ sr:'R-800b', type:PULL, num:800, st:'Reta', made:'2024-06-05' }), duplicate:true },
+  row({ sr:'R-900a', type:PULL, num:900, st:'Reta', made:'2024-05-05' }),
+  row({ sr:'R-900b', type:PULL, num:900, st:'Reta', made:'2025-05-05', status:'Canceled' })
+], {});
+console.log('  repeats and canceled left out:', twice.repeatLosses.length === 0,
+  '· set aside:', twice.setAside);
+if (twice.repeatLosses.length || twice.setAside !== 2) throw new Error('counted a repeat as a loss');
+
+console.log('\n=== replanted before the paperwork closed ===');
+const Match = createRequire(import.meta.url)(join(root, 'public/match.js'));
+const at = { street_number:'3027', street_direction:'N', street_name:'BROADWAY',
+  street_type:'ST', latitude:'41.936', longitude:'-87.644' };
+const out = { ...at, sr_number:'R-B', status:'Completed',
+  created_date:'2025-09-19T20:02:52.000', closed_date:'2026-08-31T07:50:22.000' };
+const inn = { ...at, sr_number:'P-B', status:'Completed',
+  created_date:'2025-09-19T20:04:22.000', closed_date:'2026-07-02T08:41:45.000' };
+const older = { ...inn, sr_number:'P-OLD', created_date:'2023-02-01T00:00:00.000',
+  closed_date:'2023-06-01T00:00:00.000' };
+const covered = Match.splitSites([out], [inn]).sites.length === 0;
+const stillOut = Match.splitSites([out], [older]).sites.length === 1;
+console.log('  leaves the map               :', covered);
+console.log('  the tree that was lost does not cover it:', stillOut);
+const rep = { ...out, sr_number:'A-DUP', duplicate:true };
+const steady = [[out, rep], [rep, out]].every(l => Match.splitSites(l, []).sites[0].id === 'R-B');
+console.log('  same row wins in either order:', steady);
+if (!covered || !stillOut || !steady) throw new Error('matching rule broke');
