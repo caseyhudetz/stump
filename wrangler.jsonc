@@ -11,11 +11,12 @@
     "binding": "ASSETS"
   },
 
-  // Once a day, ask the city what changed and mail anything new. 13:00 UTC
-  // is 8am Chicago in summer, 7am in winter — cron is UTC and does not
-  // follow the clocks. The city publishes overnight, so morning is right.
+  // Saturday morning, mail a short walk of spots to check. Cron is UTC and
+  // does not follow the clocks, so it fires at both hours that can be 8am in
+  // Chicago and the Worker lets only the right one through. SAT by name,
+  // because Cloudflare numbers the days from Sunday = 1.
   "triggers": {
-    "crons": ["0 13 * * *"]
+    "crons": ["0 13,14 * * SAT"]
   },
 
   // Where the links in that mail point. Set to the real hostname.
