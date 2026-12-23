@@ -42,7 +42,7 @@ sleep 1
 
 suites="$*"
 if [ -z "$suites" ]; then
-  suites="chk trail swipe link spot third tidy trim card queue sheet dup keep across four photo pop vec wlog watch lives"
+  suites="chk trail swipe link spot third tidy trim card queue sheet dup keep across four photo pop vec agent wlog watch lives"
   suites=$(echo "$suites" | sed 's/chk //')
 fi
 
