@@ -56,7 +56,7 @@ supported mode, not a broken one.
 First run fetches the map libraries from npm into `test/vendor/`
 (gitignored). The runner starts its own static server on `$PORT` (8150).
 
-20 suites. Most drive a real Chromium against the real page, stub the city's
+21 suites. Most drive a real Chromium against the real page, stub the city's
 API and the map libraries, and **print what they found rather than asserting
 silently** — the output is meant to be read, and a suite ends with `page
 errors: none` when it passed. `wlog` and `watch` are plain Node tests of the
@@ -67,7 +67,8 @@ run it after every edit before anything slower.
 Suites are named for what they cover: `trail` (the audit trail), `swipe`
 (sheet dismissal, the override), `link` (the third answer, photos), `spot`
 (one-tap tasks, geocoding), `photo`/`across` (EXIF matching), `dup`
-(duplicate detection), `keep` (reports surviving the city's data), `card`/
+(duplicate detection), `agent`
+(the text handed to an AI agent), `keep` (reports surviving the city's data), `card`/
 `sheet`/`vec` (the bottom card and the map), `queue`, `four`, `pop`, `tidy`,
 `trim`, `third`, `watch` (the Saturday mission) and `lives` (the survival
 analysis).
@@ -180,6 +181,11 @@ half of what happened. Future timestamps are clamped server-side.
 The marks blob is downloaded whole on every sync. And a page cannot put a
 file into another site's file picker, so a photo on the server would not help
 at the 311 form anyway — the point of keeping it is knowing *which* photo.
+
+**Copy for an agent.** `agentText` is the 311 packet written for an AI agent
+that starts cold in another app: the job, the evidence, open requests nearby,
+the form and what to bring back. It tells the agent to wait for a yes before
+submitting, because it files under a real person's name.
 
 ## Decisions worth not relitigating
 

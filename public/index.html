@@ -864,6 +864,12 @@ button.dupshow .dshow{margin:.45rem 0 0;color:var(--warn-ink);font-weight:600}
   font-family:var(--font-body);font-size:0.875rem;color:var(--dim);
   margin:.8rem 0 0;padding-left:1.1rem;line-height:1.5;
 }
+.handoff{margin-top:.9rem;border-top:1px solid var(--line);padding-top:.8rem}
+.handoff h4,.selfhead{font-family:var(--font-body);font-size:1rem;font-weight:600;color:var(--ink);margin:0}
+.handoff p{font-family:var(--font-body);font-size:0.875rem;line-height:1.5;color:var(--dim);margin:.25rem 0 .7rem}
+.handoff .mini{width:100%}
+.selfhead{margin-top:1.1rem}
+.selfhead + .steps{margin-top:.35rem}
 .packet{margin-top:.9rem;border-top:1px solid var(--line);padding-top:.8rem}
 .packet h4{
   font-family:var(--font-body);font-size:0.875rem;font-weight:600;
@@ -1542,6 +1548,56 @@ function packet(s){
   };
 }
 const packetText = s => Object.entries(packet(s)).map(([k,v]) => k+'\n'+v).join('\n\n');
+
+/* The same packet, written for an AI agent that can use a browser. It starts
+   cold in another app, so this has to carry everything: the job, the
+   evidence, what to check first, where to stop and what to bring back.
+
+   The photo cannot travel in text, so it says one exists. And it asks before
+   submitting, because this files a real request under a real name. */
+function agentText(s){
+  const near = nearbyRequests(s);
+  const record = `https://data.cityofchicago.org/resource/v6vf-nfxy.json?sr_number=${encodeURIComponent(s.id)}`;
+  const facts = [
+    `Address: ${packet(s).Address}`,
+    `Coordinates: ${s.lat}, ${s.lng}`,
+    `Map: https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`,
+    s.closed
+      ? `City removal request: ${s.id}, closed ${longDate(s.closed)}\nCity record: ${record}`
+      : 'City removal request: none on record',
+    `Checked in person: ${longDate(marks[s.id].at)}. There is no tree.`,
+    marks[s.id].note ? `My note from the site: ${marks[s.id].note}` : '',
+    hasPhoto.has(s.id) ? 'Photo: I have one. Ask me for it if the form takes attachments.' : ''
+  ].filter(Boolean).join('\n');
+  const dupes = near.length
+    ? `The city already has ${near.length === 1 ? 'an open planting request' : near.length + ' open planting requests'} nearby:\n` +
+      near.map(({p, ft}) => `- ${p.address}, ${p.id}, ${dist(ft / FT_PER_MI)} away, requested ${longDate(p.at)}`).join('\n') +
+      '\nShow me this first and ask if I still want to file. Stop if I say it is the same spot.'
+    : `Stump found no open planting request nearby when I copied this. If the form warns you about a duplicate, stop and show me.`;
+  return `Please file a Chicago 311 Tree Planting Request for me, using your browser. The parkway spot there is empty and I want the city to plant a new tree.
+
+THE SPOT
+${facts}
+
+BEFORE YOU START
+${dupes}
+
+WHAT TO DO
+1. Open the form: ${FORM_311}
+2. Make sure it is the Tree Planting Request. If the link has changed, find that request type at https://311.chicago.gov
+3. Set the location to the address above. If the form suggests a different address, ask me.
+4. Fill in the answers below, word for word. If the form's questions have changed, match them by meaning and tell me what you changed.
+5. If it asks for my name, email or phone, ask me. Don't make anything up. If I need to sign in or prove I'm human, hand that step to me.
+6. Show me a short summary and wait for my yes. Then submit it once.
+
+THE ANSWERS
+${packetText(s)}
+
+WHEN YOU'RE DONE
+Give me the request number (it starts with SR) and the confirmation. I'll save it in Stump: ${location.origin}${location.pathname}?site=${encodeURIComponent(s.id)}
+If you can't submit it, tell me which step stopped you. Don't say it was filed unless you saw a confirmation.
+If you can't use a browser, say so and walk me through the form one answer at a time.`;
+}
 
 /* ============================================================
    STATE
@@ -3056,13 +3112,20 @@ function renderTasks(){
         </div>
         ${filing === s.id ? srForm(s) : ''}`
       : `${dupWarning(s)}
+        <div class="handoff">
+          <h4>Have an AI agent file it</h4>
+          <p>Copies this spot, the evidence and the instructions. Paste it into
+            an agent that can use a browser. It asks you before it submits.</p>
+          <button class="mini hot" data-copyagent="${esc(s.id)}">Copy for an agent</button>
+        </div>
+        <h4 class="selfhead">Or file it yourself</h4>
         <ol class="steps">
           <li>Open the 311 planting request form.</li>
           <li>Paste each field below.</li>
           <li>Submit, then mark it filed here.</li>
         </ol>
         <div class="btnrow">
-          <a class="mini hot" target="_blank" rel="noopener" href="${FORM_311}">Open 311 form</a>
+          <a class="mini" target="_blank" rel="noopener" href="${FORM_311}">Open 311 form</a>
           <button class="mini fill" data-copyall="${esc(s.id)}">Copy everything</button>
         </div>
         <div class="packet"><h4>Paste this into the 311 request</h4>${fields}</div>
@@ -3507,6 +3570,8 @@ document.addEventListener('click', async e => {
     const [id, i] = one.dataset.copy.split('::');
     copy(Object.values(packet(byId(id)))[+i], one); return;
   }
+  const agent = e.target.closest('[data-copyagent]');
+  if (agent){ copy(agentText(byId(agent.dataset.copyagent)), agent); return; }
   const all = e.target.closest('[data-copyall]');
   if (all){ copy(packetText(byId(all.dataset.copyall)), all); return; }
 });
