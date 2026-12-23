@@ -13,6 +13,7 @@ iPhone, possibly moving.
     public/index.html   the app — HTML, CSS and JS in one file, no build
     public/match.js     the matching rules, shared by the page and the Worker
     src/worker.js       Worker: /api/marks, /api/watch, /api/patterns, the cron
+    src/mission.js      what the Saturday email says and the route it takes
     src/patterns.js     do saplings survive here — the analysis behind that page
     wrangler.jsonc      Worker name, KV binding, cron trigger
     test/               see "Tests" below
@@ -22,7 +23,7 @@ a static asset, no build step, readable end to end. Keep it that way.
 
 `public/match.js` is the one exception, and it earns it: which removals count
 as empty pits and what counts as a request already covering one are needed by
-the page *and* by the nightly watch, and two copies of a rule that fiddly
+the page *and* by the Saturday email, and two copies of a rule that fiddly
 drift. It is loaded twice — as a classic `<script>` before the page's own
 script (so its functions are globals in time), and imported by the Worker at
 bundle time. Hence the guarded `module.exports` at the bottom rather than an
@@ -59,7 +60,7 @@ First run fetches the map libraries from npm into `test/vendor/`
 API and the map libraries, and **print what they found rather than asserting
 silently** — the output is meant to be read, and a suite ends with `page
 errors: none` when it passed. `wlog` and `watch` are plain Node tests of the
-Worker (merge logic, and the nightly watch with the city and Resend stubbed);
+Worker (merge logic, and the Saturday email with the city and Resend stubbed);
 they need no browser and run in seconds. `chk` is a one-second syntax check;
 run it after every edit before anything slower.
 
@@ -68,36 +69,37 @@ Suites are named for what they cover: `trail` (the audit trail), `swipe`
 (one-tap tasks, geocoding), `photo`/`across` (EXIF matching), `dup`
 (duplicate detection), `keep` (reports surviving the city's data), `card`/
 `sheet`/`vec` (the bottom card and the map), `queue`, `four`, `pop`, `tidy`,
-`trim`, `third`, `watch` (the nightly alert) and `lives` (the survival
+`trim`, `third`, `watch` (the Saturday mission) and `lives` (the survival
 analysis).
 
-## The nightly watch
+## The Saturday mission
 
-A cron trigger (`0 13 * * *`, i.e. UTC — 8am Chicago in summer) runs
-`scheduled` in the Worker. It asks the city what changed, finds empty pits
-with no planting request nearby, drops any you have already answered in the
-app, and emails the ones it has not mentioned before. State is a KV key,
-`watched:v1`.
+A cron trigger (`0 13,14 * * SAT`, UTC) runs `scheduled` in the Worker, which
+goes ahead only when it is 8am in Chicago. It finds closed removals with no
+planting request nearby, drops any already answered in the app and any where a
+new tree was **completed nearby since the removal was asked for**, and emails
+the rest as a walk of up to four stops. Four, because Google Maps in a phone
+browser takes three stops and a destination. Extra spots are listed under it.
 
-The first run **seeds that state and sends one confirmation line instead of
-the whole backlog** — the backlog is not news, it is the app. It also
-confirms the wiring, which is the one part that cannot be tested from a
-sandbox that can reach neither the city nor a mail provider.
+That last rule is stricter than the map, which still shows those spots. The
+email names what it left off.
+
+It used to be nightly and mention each pit once. Now every unanswered spot
+comes back each week, and the KV key `watched:v1` only decides which ones say
+"New". It is written only after an email is delivered.
 
 `GET /api/watch` is a dry run: it reports what it would send and writes
-nothing, so it can be opened any time without silencing tomorrow's alert. It
-also carries `diagnostics` — the binding names the Worker can actually see,
-plus each secret masked to first characters, length and whether it has stray
-whitespace. That list is the sharp tool: a secret saved in the dashboard but
-absent from the running version simply will not appear in it, which separates
-"Cloudflare did not deploy it" from "the value is wrong".
+nothing. It also carries `diagnostics`: the binding names the Worker can
+actually see, plus each secret masked. A secret saved in the dashboard but
+absent from that list was not deployed, which is a different fix from a wrong
+value.
 
-    ?test=1   sends one throwaway email now and hands back Resend's own
-              status and body, so a rejected key or an unverified address
-              fails with a reason. Touches no state.
-    ?run=1    does the cron's job immediately, state and all.
+    ?preview=1  shows the email as a page. Sends nothing.
+    ?test=1     sends this week's mission now, marked [Test], and hands back
+                Resend's own status and body. Touches no state.
+    ?run=1      does the cron's job immediately, state and all.
 
-Both are spaced five minutes apart via a KV timestamp. That is courtesy, not
+The last two are spaced five minutes apart via a KV timestamp. That is courtesy, not
 security: the only address either can reach is the configured one.
 
 Delivery is Resend. Two things must be set on the Worker, and neither belongs

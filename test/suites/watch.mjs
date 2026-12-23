@@ -1,232 +1,120 @@
-/* The nightly watch: what it notices, what it refuses to mention twice,
-   and what it does on the very first run. No browser — this is the Worker's
-   own logic, driven with the city and the mail provider stubbed out. */
+/* The Saturday mission: what goes on the walk, what is left off, when it
+   sends and what it remembers. No browser. This is the Worker's own logic,
+   driven with the city and the mail provider stubbed out. */
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-/* The Worker is an ES module that imports ../public/match.js by relative
-   path, so the copy we import has to sit in src/ or that import breaks. */
+/* The Worker imports its neighbours by relative path, so the copy we import
+   has to sit in src/ or those imports break. */
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const probe = join(root, 'src', '.probe.watch.mjs');
 writeFileSync(probe, readFileSync(join(root, 'src/worker.js'), 'utf8'));
 const worker = (await import(probe + '?v=' + Date.now())).default;
 process.on('exit', () => { try { unlinkSync(probe); } catch {} });
 
-const DAY = 86400000, now = Date.now();
-const iso = d => new Date(d).toISOString().replace('Z', '');
+const check = (what, ok, extra = '') => {
+  console.log(`  ${ok ? 'yes' : 'NO '}  ${what} ${extra}`);
+  if (!ok) throw new Error('failed: ' + what);
+};
+const now = Date.now();
+const iso = days => new Date(now - days * 86400000).toISOString().replace('Z', '');
+const place = (num, street, lat, lng) => ({ street_number: String(num), street_direction: 'W',
+  street_name: street, street_type: 'Ave', latitude: String(lat), longitude: String(lng) });
+const removal = (sr, num, street, closed, lat, lng) => ({ ...place(num, street, lat, lng),
+  sr_number: sr, zip_code: '60657', created_date: iso(closed + 100), closed_date: iso(closed) });
+const planting = (sr, num, street, asked, done, lat, lng, more) => ({ ...place(num, street, lat, lng),
+  sr_number: sr, created_date: iso(asked), closed_date: done === null ? undefined : iso(done),
+  status: done === null ? 'Open' : 'Completed', ...more });
 
-const removal = (sr, num, street, days, lat, lng) => ({
-  sr_number: sr, street_number: String(num), street_direction: 'W',
-  street_name: street, street_type: 'Ave', zip_code: '60657',
-  latitude: String(lat), longitude: String(lng), closed_date: iso(now - days * DAY)
-});
-const planting = (sr, num, street, days, lat, lng, status) => ({
-  sr_number: sr, street_number: String(num), street_direction: 'W',
-  street_name: street, street_type: 'Ave',
-  latitude: String(lat), longitude: String(lng),
-  created_date: iso(now - days * DAY), status: status || 'Open'
-});
-
-/* A ward with four removals:
-   - 700 Buckingham  nothing asked for            -> a pit worth walking to
-   - 800 Barry       a request 30 ft away         -> the city already knows
-   - 900 Cornelia    nothing asked for            -> also worth walking to
-   - 950 Cornelia    nothing asked for, but you
-                     already said there's a tree  -> not news to you        */
-const removals = [
-  removal('SR26-A', 700, 'Buckingham', 3, 41.944, -87.650),
-  removal('SR26-B', 800, 'Barry',      4, 41.938, -87.651),
-  removal('SR26-C', 900, 'Cornelia',   5, 41.951, -87.658),
-  removal('SR26-D', 950, 'Cornelia',   6, 41.953, -87.659)
+const base = [
+  removal('A', 700, 'Buckingham', 3, 41.944, -87.650),
+  removal('B', 800, 'Barry', 4, 41.938, -87.651),
+  removal('C', 900, 'Cornelia', 5, 41.951, -87.658),
+  removal('D', 950, 'Cornelia', 6, 41.953, -87.659),
+  removal('E', 600, 'Aldine', 7, 41.9410, -87.645),
+  removal('F', 500, 'Roscoe', 8, 41.9430, -87.641)
 ];
-const plantings = [
-  planting('P-NEAR', 802, 'Barry', 2, 41.93808, -87.651)
+const asked = [
+  planting('P-OPEN', 802, 'Barry', 2, null, 41.93808, -87.651),        // B: asked next door
+  planting('P-NEW', 602, 'Aldine', 60, 20, 41.94108, -87.645),         // E: planted since
+  planting('P-OLD', 502, 'Roscoe', 900, 700, 41.94308, -87.641),       // F: planted long before
+  planting('P-DUP', 504, 'Roscoe', 60, 20, 41.94308, -87.641, { duplicate: true }) // F: merged, no tree
 ];
 
-const kv = (seed) => {
-  const m = new Map(Object.entries(seed || {}));
-  return { get: async k => (m.has(k) ? m.get(k) : null),
-           put: async (k, v) => { m.set(k, v); },
-           _dump: () => Object.fromEntries(m) };
+let mails = [], reply = 200, city = 200, removals = base;
+globalThis.fetch = async (url, opts) => {
+  const u = decodeURIComponent(String(url)).replace(/\+/g, ' ');
+  if (u.includes('api.resend.com')){
+    mails.push(JSON.parse(opts.body));
+    return new Response(reply === 200 ? '{"id":"stub"}' : '{"message":"not verified"}', { status: reply });
+  }
+  return new Response(JSON.stringify(/Tree Planting Request/.test(u) ? asked : removals), { status: city });
 };
+const kv = seed => { const m = new Map(Object.entries(seed || {}));
+  return { get: async k => m.has(k) ? m.get(k) : null, put: async (k, v) => { m.set(k, v); }, all: m }; };
+const marks = { 'marks:v1': JSON.stringify({ D: { state: 'tree', at: iso(1) + 'Z' } }) };
+const env = (seed, more) => ({ MARKS: kv({ ...marks, ...seed }),
+  RESEND_API_KEY: 'stub', NOTIFY_TO: 'you@example.com', ...more });
+const fire = async (e, when) => { const held = [];
+  await worker.scheduled(when ? { scheduledTime: Date.parse(when) } : {}, e, { waitUntil: p => held.push(p) });
+  await Promise.all(held); };
+const get = (e, q = '') => worker.fetch(new Request('https://stump.test/api/watch' + q), e);
 
-let mails = [];
-const stubFetch = (extraPlants) => {
-  globalThis.fetch = async (url, opts) => {
-    const u = String(url);
-    if (u.includes('data.cityofchicago.org')) {
-      const q = decodeURIComponent(u).replace(/\+/g, ' ');
-      const rows = /Tree Planting Request/.test(q)
-        ? plantings.concat(extraPlants || []) : removals;
-      return new Response(JSON.stringify(rows), { status: 200 });
-    }
-    if (u.includes('api.resend.com')) {
-      mails.push(JSON.parse(opts.body));
-      return new Response('{"id":"stub"}', { status: 200 });
-    }
-    throw new Error('unexpected fetch: ' + u);
-  };
-};
-
-const marks = m => ({ 'marks:v1': JSON.stringify(m) });
-const env = (store, mark) => ({
-  MARKS: kv({ ...(store || {}), ...(mark ? marks(mark) : {}) }),
-  RESEND_API_KEY: 'stub', NOTIFY_TO: 'you@example.com'
-});
-const fire = async (e) => {
-  const ctx = { waitUntil: p => p };
-  const held = [];
-  await worker.scheduled({}, e, { waitUntil: p => held.push(p) });
-  await Promise.all(held);
-};
-
-console.log('=== the first run does not mail you the whole ward ===');
-mails = []; stubFetch();
-let e = env(null, { 'SR26-D': { state: 'tree', at: iso(now) } });
+console.log('=== what goes on the walk ===');
+let e = env();
 await fire(e);
-console.log('  mails sent    :', mails.length);
-console.log('  subject       :', mails[0].subject);
-console.log('  says why not  :', /will not get a list/.test(mails[0].text));
-console.log('  counted       :', (mails[0].text.match(/Right now (\d+)/) || [])[1],
-  '(700 Buckingham + 900 Cornelia; Barry has a request, 950 you already answered)');
-const seen = JSON.parse(e.MARKS._dump()['watched:v1']);
-console.log('  remembered    :', seen.ids.sort().join(', '));
+const m = mails[0];
+console.log(m.text.split('\n').map(l => '    ' + l).join('\n'));
+check('one email', mails.length === 1, m.subject);
+check('the first email marks nothing as new', !/New\./.test(m.text));
+check('three stops', /^Saturday mission: 3 spots/.test(m.subject));
+check('a request next door keeps a spot off', !/800 W Barry/.test(m.text));
+check('an answered spot stays off', !/950 W Cornelia/.test(m.text));
+check('a tree planted nearby since keeps it off, and it says so', /Left off: 600 W Aldine/.test(m.text));
+check('an old planting or a merged repeat does not', /500 W Roscoe/.test(m.text));
+check('has a page version and a route', /Open the walking route/.test(m.html) && /waypoints=/.test(m.text));
+check('recaps the week', /Past week: 1 checked, 0 empty/.test(m.text));
 
-console.log('\n=== the next run, with nothing new, says nothing ===');
-mails = [];
-await fire({ ...e, MARKS: kv({ ...e.MARKS._dump() }) });
-console.log('  mails sent    :', mails.length, '(silence is the point)');
+console.log('\n=== the next week ===');
+mails = []; removals = [...base, removal('G', 1000, 'Roscoe', 0, 41.9435, -87.6605),
+  removal('H', 1100, 'Grace', 9, 41.9505, -87.6630)];
+await fire(e);
+check('unanswered spots come back and only the added ones are new', (mails[0].text.match(/New\./g) || []).length === 2);
+check('four stops, the rest saved', /^Saturday mission: 4/.test(mails[0].subject) && /Saved for another week/.test(mails[0].text));
+removals = base;
 
-console.log('\n=== a tree comes out somewhere new ===');
-mails = [];
-const fresh = removal('SR26-NEW', 1000, 'Roscoe', 0, 41.9435, -87.6605);
-removals.push(fresh);
-let e2 = env(e.MARKS._dump(), { 'SR26-D': { state: 'tree', at: iso(now) } });
-await fire(e2);
-console.log('  mails sent    :', mails.length);
-console.log('  subject       :', mails[0].subject);
-console.log('  names it      :', /1000 W Roscoe Ave/.test(mails[0].text));
-console.log('  cites the SR  :', /removal SR26-NEW/.test(mails[0].text));
-console.log('  links to it   :', /\/\?site=SR26-NEW/.test(mails[0].text));
-console.log('  only the new  :', !/Buckingham|Cornelia/.test(mails[0].text));
-console.log('\n  the mail reads:\n');
-console.log(mails[0].text.split('\n').map(l => '    ' + l).join('\n'));
+console.log('\n=== 8am in Chicago, winter and summer ===');
+for (const [when, want] of [['2026-12-26T13:00Z', 0], ['2026-12-26T14:00Z', 1],
+                            ['2027-07-03T13:00Z', 1], ['2027-07-03T14:00Z', 0]]){
+  mails = []; await fire(env(), when); check(`${when} sends ${want}`, mails.length === want);
+}
 
-console.log('\n=== and is not repeated tomorrow ===');
-mails = [];
-await fire({ ...e2, MARKS: kv({ ...e2.MARKS._dump() }) });
-console.log('  mails sent    :', mails.length);
+console.log('\n=== nothing to check ===');
+mails = []; removals = []; await fire(env());
+check('says so in one short email', /no mission/.test(mails[0].subject)); removals = base;
 
-console.log('\n=== a pit the city has already been asked about is not news ===');
-mails = [];
-removals.push(removal('SR26-ASKED', 600, 'Aldine', 1, 41.9400, -87.6520));
-const covered = planting('P-COVER', 602, 'Aldine', 0, 41.94008, -87.6520);
-stubFetch([covered]);
-await fire(env(e2.MARKS._dump(), null));
-console.log('  mails sent    :', mails.length, '(a request 30 ft away covers it)');
+console.log('\n=== looking without sending ===');
+mails = []; e = env();
+const dry = await (await get(e)).json();
+check('dry run lists three and leaves one off', dry.spots.length === 3 && dry.leftOff.length === 1);
+const shown = await get(e, '?preview=1');
+check('preview is a page', /text\/html/.test(shown.headers.get('content-type')));
+check('sent and wrote nothing', !mails.length && !e.MARKS.all.has('watched:v1'));
 
-console.log('\n=== the dry run reports without sending or forgetting ===');
-mails = [];
-stubFetch();
-const e3 = env(null, null);
-const res = await worker.fetch(new Request('https://stump.test/api/watch'), e3);
-const body = await res.json();
-console.log('  status        :', res.status);
-console.log('  dryRun        :', body.dryRun, '· configured:', body.configured);
-console.log('  watching      :', body.watching, 'pits');
-console.log('  would send    :', body.wouldSend && body.wouldSend.subject);
-console.log('  sent nothing  :', mails.length === 0);
-console.log('  wrote nothing :', !e3.MARKS._dump()['watched:v1'],
-  '(so it cannot silence the real run)');
+console.log('\n=== a test send ===');
+let t = await get(e, '?test=1');
+check('sends the real mission marked as a test', t.status === 200 && /^\[Test\] Saturday/.test(mails[0].subject));
+check('remembers nothing', !e.MARKS.all.has('watched:v1'));
+check('a second one straight after waits', (await get(e, '?test=1')).status === 429);
 
-console.log('\n=== an unconfigured run must not burn the first one ===');
-/* What actually happened on the day this shipped: the cron fired before the
-   API key was in place. The old code seeded all eighteen pits and sent
-   nothing, so the run whose whole job was to prove sending works was spent
-   in silence, and every pit was marked as announced. */
-mails = []; stubFetch();
-const e4 = { MARKS: kv({}) };
-await fire(e4);
-console.log('  mails sent    :', mails.length);
-console.log('  remembered    :', e4.MARKS._dump()['watched:v1'] || '(nothing)',
-  '(a run that cannot tell you anything has told you nothing)');
-
-console.log('\n  and once the key arrives, it introduces itself properly');
-const e4b = env(e4.MARKS._dump(), null);
-await fire(e4b);
-console.log('  mails sent    :', mails.length);
-console.log('  subject       :', mails[0] && mails[0].subject);
-console.log('  seeded now    :', JSON.parse(e4b.MARKS._dump()['watched:v1']).seeded);
-
-console.log('\n=== and a list left by the old code heals itself ===');
-// exactly the state on the live Worker: ids, no `seeded` flag
-mails = [];
-const stale = { 'watched:v1': JSON.stringify({ at: iso(now), ids:
-  ['SR26-A','SR26-C','SR26-NEW','SR26-ASKED'] }) };
-const e4c = env(stale, null);
-await fire(e4c);
-console.log('  treated as first:', /watching/.test((mails[0] || {}).subject || ''));
-console.log('  subject         :', mails[0] && mails[0].subject);
-console.log('  seeded now      :', JSON.parse(e4c.MARKS._dump()['watched:v1']).seeded,
-  '(so it cannot happen twice)');
-
-console.log('\n=== a test send, on demand, without spending the first run ===');
-mails = []; stubFetch();
-const e6 = env(null, null);
-const t1 = await worker.fetch(new Request('https://stump.test/api/watch?test=1'), e6);
-const t1b = await t1.json();
-console.log('  status        :', t1.status, '· sent:', t1b.sent);
-console.log('  subject       :', mails[0] && mails[0].subject);
-console.log('  resend said   :', t1b.resendStatus, t1b.resendSaid);
-console.log('  state untouched:', !e6.MARKS._dump()['watched:v1'],
-  '(so the real first run is still to come)');
-console.log('  and it diagnoses:', JSON.stringify({
-  sees: t1b.bindingsTheWorkerCanSee, key: t1b.RESEND_API_KEY, to: t1b.NOTIFY_TO }));
-
-console.log('\n  a second one straight after is spaced out');
-const t2 = await worker.fetch(new Request('https://stump.test/api/watch?test=1'), e6);
-console.log('  status        :', t2.status, JSON.stringify((await t2.json()).why));
-
-console.log('\n=== unconfigured, it says exactly what is missing ===');
-const e7 = { MARKS: kv({}), NOTIFY_TO: '  you@example.com  ' };
-const t3 = await worker.fetch(new Request('https://stump.test/api/watch?test=1'), e7);
-const t3b = await t3.json();
-console.log('  status        :', t3.status, '·', t3b.why);
-console.log('  key           :', t3b.RESEND_API_KEY);
-console.log('  to            :', t3b.NOTIFY_TO, '<- whitespace is called out');
-console.log('  sees          :', JSON.stringify(t3b.bindingsTheWorkerCanSee));
-
-console.log('\n=== and Resend refusing is reported, not swallowed ===');
-mails = [];
-globalThis.fetch = async (url) => String(url).includes('api.resend.com')
-  ? new Response('{"message":"You can only send testing emails to your own address"}',
-      { status: 403 })
-  : new Response(JSON.stringify(removals), { status: 200 });
-const e8 = env(null, null);
-const t4 = await worker.fetch(new Request('https://stump.test/api/watch?test=1'), e8);
-const t4b = await t4.json();
-console.log('  status        :', t4.status, '· sent:', t4b.sent);
-console.log('  resend said   :', t4b.resendStatus, t4b.resendSaid);
-
-console.log('\n=== the cron\'s job, on demand ===');
-mails = []; stubFetch();
-const e9 = env(null, null);
-const t5 = await worker.fetch(new Request('https://stump.test/api/watch?run=1'), e9);
-const t5b = await t5.json();
-console.log('  status        :', t5.status, '· ran:', t5b.ran, '· first:', t5b.first);
-console.log('  mailed        :', mails.length, '·', mails[0] && mails[0].subject);
-console.log('  seeded        :', JSON.parse(e9.MARKS._dump()['watched:v1']).seeded,
-  '(this one is the real run, so it does write)');
-
-console.log('\n=== the city being down does not take the Worker with it ===');
-globalThis.fetch = async () => new Response('nope', { status: 503 });
-// configured, or the run would stop at the "nowhere to send" check above and
-// never reach the city at all — which would pass for the wrong reason
-const e5 = env(null, null);
-let threw = false;
-try { await fire(e5); } catch { threw = true; }
-console.log('  threw         :', threw);
-console.log('  wrote nothing :', !e5.MARKS._dump()['watched:v1']);
-const bad = await worker.fetch(new Request('https://stump.test/api/watch'), e5);
-console.log('  dry run says  :', bad.status, JSON.stringify(await bad.json()));
+console.log('\n=== when it goes wrong ===');
+const bare = { MARKS: kv({}), NOTIFY_TO: ' you@example.com ' };
+mails = []; await fire(bare);
+check('no key: sends nothing, remembers nothing', !mails.length && !bare.MARKS.all.has('watched:v1'));
+t = await (await get(bare, '?test=1')).json();
+check('and names what is missing', t.RESEND_API_KEY === 'missing' && /WHITESPACE/.test(t.NOTIFY_TO));
+reply = 403; e = env(); t = await get(e, '?run=1'); const said = await t.json();
+check('Resend refusing is reported and not remembered', said.sent === false && said.reply === 403 && !e.MARKS.all.has('watched:v1'));
+reply = 200; city = 503; e = env(); mails = []; await fire(e);
+check('city down: no email, no crash', !mails.length && (await get(e)).status === 502);

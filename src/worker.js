@@ -1,5 +1,5 @@
 /**
- * Stump — asset server, a tiny sync API, and a nightly watch.
+ * Stump — asset server, a tiny sync API, and a Saturday email.
  *
  * Everything that matches a file in /public is served as a static asset.
  * Anything else falls through to here; we claim /api/marks and /api/watch
@@ -15,6 +15,7 @@
  */
 import Match from '../public/match.js';
 import Patterns from './patterns.js';
+import Mission from './mission.js';
 
 const KEY = 'marks:v1';
 const JSON_HEADERS = {
@@ -182,18 +183,12 @@ async function handleMarks(request, env) {
 }
 
 /* ============================================================
-   THE NIGHTLY WATCH
+   THE SATURDAY MISSION
    ============================================================
-   The app can only tell you about a new empty pit once you open it. This
-   goes the other way: once a day it asks the city what changed, and if a
-   tree came out somewhere with nothing asked for near it, that is a place
-   worth walking to and you hear about it.
-
-   What it will not do is tell you twice. Every pit it has mentioned is
-   remembered, so the mail is only ever the difference since yesterday —
-   and pits you have already answered in the app are skipped outright,
-   which the page cannot do for you because it does not know your marks
-   until you open it. Here they are one KV read away. */
+   The app can only tell you about an empty pit once you open it. This goes
+   the other way: every Saturday at 8am it asks the city what is closed, drops
+   what you have answered and what has a new tree or a request beside it, and
+   mails the rest as a short walk. What the email says is in mission.js. */
 
 /* ---------- the wider pull, for the patterns report ----------
    The watch only needs six months. Asking whether saplings survive needs
@@ -365,50 +360,35 @@ async function cityLists(){
   ]);
 }
 
-/* What the walk would be today: empty pits with nothing asked for nearby,
-   minus anything already answered in the app. */
-async function pitsWorthAVisit(env){
+/* Everything the Saturday email needs: spots with nothing asked for nearby,
+   minus anything already answered in the app, and minus those where a new
+   tree has gone in beside them. Those are handed back separately so the
+   email can say it left them off rather than quietly dropping them. */
+async function compose(env, origin, now = Date.now()){
   const [removals, plantings] = await cityLists();
   const marks = env.MARKS ? await read(env) : {};
-  const answered = new Set(Object.keys(marks).filter(id => {
-    const st = marks[id] && marks[id].state;
-    return st && st !== 'open';
-  }));
-  const pits = Match.unaskedPits(removals, plantings)
-    .filter(s => !answered.has(s.id));
-  return { pits, counted: removals.length };
+  const answered = id => marks[id] && marks[id].state && marks[id].state !== 'open';
+  const pits = [], skipped = [];
+  for (const site of Match.unaskedPits(removals, plantings)){
+    if (answered(site.id)) continue;
+    const near = Match.plantedSince(site, plantings);
+    if (near.length) skipped.push({ site, planted: near.map(h => h.p.closed).sort().pop() });
+    else pits.push(site);
+  }
+  const known = await told(env);
+  return { pits, skipped, known,
+    mail: Mission.mission({ pits, skipped, known, marks, now, origin }) };
 }
 
-const longDate = iso => {
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime())
-    ? d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-    : '';
-};
-
-function mailFor(pits, origin){
-  const one = pits.length === 1;
-  const subject = `Stump · ${pits.length} new spot${one ? '' : 's'} to check in the 44th Ward`;
-  const lines = pits.map(s =>
-    `${s.address}\n  removal ${s.id}, closed ${longDate(s.closed)}\n  ${origin}/?site=${encodeURIComponent(s.id)}`);
-  const body =
-    // closed is what the record says; whether a tree is gone is what the
-    // visit is for, and a good share of visits find one standing
-    `The city closed ${one ? 'a tree removal request' : pits.length + ' tree removal requests'} ` +
-    `with no planting request anywhere near${one ? ' it' : ' them'}.\n\n` +
-    lines.join('\n\n') +
-    `\n\nGo and look, then say what you found. If the pit is empty the app ` +
-    `writes the 311 wording for you.\n`;
-  return { subject, body };
+/* The spots a delivered email has already named, which is only used to mark
+   the others as new. A list without `seeded` was left by a run that could
+   not send, so it counts for nothing. */
+async function told(env){
+  try {
+    const seen = JSON.parse(await env.MARKS.get(SEEN_KEY));
+    return seen.seeded === true && Array.isArray(seen.ids) ? seen.ids : [];
+  } catch { return []; }
 }
-
-const firstMail = (pits, origin) => ({
-  subject: `Stump · watching ${pits.length} empty pit${pits.length === 1 ? '' : 's'}`,
-  body: `The nightly watch is on.\n\nRight now ${pits.length} pit${pits.length === 1 ? ' has' : 's have'} ` +
-    `no planting request nearby and no answer from you yet. You will not get a list of ` +
-    `those — they are already in the app, at ${origin}/.\n\n` +
-    `From tomorrow you will hear from me only when a new one appears.\n`
-});
 
 const canSend = env => Boolean(env.RESEND_API_KEY && env.NOTIFY_TO);
 
@@ -455,10 +435,10 @@ async function tooSoon(env){
 /* Resend, because it will send to a verified address without you owning a
    domain. Missing key or address is not an error: the watch simply has
    nowhere to send, says so in the log, and the rest still runs. */
-async function sendMail(env, subject, body){
+async function sendMail(env, { subject, body, html }){
   if (!canSend(env)){
     console.log('watch: nothing to send to (set RESEND_API_KEY and NOTIFY_TO)');
-    return false;
+    return { ok: false, status: null, body: 'not configured' };
   }
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -470,7 +450,8 @@ async function sendMail(env, subject, body){
       from: env.NOTIFY_FROM || 'Stump <onboarding@resend.dev>',
       to: [env.NOTIFY_TO],
       subject,
-      text: body
+      text: body,
+      html
     })
   });
   const reply = await res.text();
@@ -483,55 +464,26 @@ async function sendMail(env, subject, body){
 
 async function runWatch(env, origin){
   if (!env.MARKS) return { skipped: 'no KV binding' };
-
-  /* Nowhere to send means nothing to remember. The seen list is a record of
-     what you have been *told*, so a run that cannot tell you anything must
-     not tick it forward — otherwise the backlog is silently marked as
-     announced and the first real mail is a mail about nothing. That is
-     exactly what happened the first time this shipped: the cron fired
-     before the API key was in place, seeded all eighteen pits, and burned
-     the one run whose whole job was to prove sending works. */
   if (!canSend(env)){
-    console.log('watch: nothing to send to — leaving the record untouched');
+    console.log('watch: nothing to send to, leaving the record untouched');
     return { skipped: 'not configured' };
   }
-
-  const rawSeen = await env.MARKS.get(SEEN_KEY);
-  let seen = null;
-  try { seen = rawSeen ? JSON.parse(rawSeen) : null; } catch { seen = null; }
-  /* `seeded` is only written by a run that could actually send, so a list
-     left behind by an unconfigured run heals itself rather than needing
-     someone to go and delete a KV key by hand. */
-  const first = !seen || !Array.isArray(seen.ids) || seen.seeded !== true;
-  const known = new Set(first ? [] : seen.ids);
-
-  const { pits } = await pitsWorthAVisit(env);
-  const fresh = pits.filter(s => !known.has(s.id));
-
-  /* The first run would otherwise mail every unwalked pit in the ward at
-     once, which is not news, it is the app. So it records what is already
-     there and sends one line confirming the wiring works — the one thing
-     that cannot be checked without actually sending. */
-  let sent = false;
-  if (first){
-    const { subject, body } = firstMail(pits, origin);
-    sent = await sendMail(env, subject, body);
-  } else if (fresh.length){
-    const { subject, body } = mailFor(fresh, origin);
-    sent = await sendMail(env, subject, body);
+  const { pits, known, mail } = await compose(env, origin);
+  const sent = await sendMail(env, mail);
+  /* Only a delivered email counts as told. The mission lists every spot still
+     waiting each week, so a failed send costs nothing but the "new" label. */
+  if (sent.ok){
+    const ids = [...new Set([...known, ...pits.map(s => s.id)])].slice(-SEEN_MAX);
+    await env.MARKS.put(SEEN_KEY,
+      JSON.stringify({ at: new Date().toISOString(), seeded: true, ids }));
   }
-  const delivered = sent === true || (sent && sent.ok === true);
-
-  // Remember what was mentioned whether or not the mail got through: a
-  // send that failed is worth one repeat tomorrow, not a daily rerun of
-  // the same list forever.
-  const ids = [...new Set([...known, ...pits.map(s => s.id)])].slice(-SEEN_MAX);
-  await env.MARKS.put(SEEN_KEY,
-    JSON.stringify({ at: new Date().toISOString(), seeded: true, ids }));
-
-  return { first, watching: pits.length, fresh: fresh.map(s => s.id),
-           sent: delivered, reply: sent && sent.status ? sent.status : null };
+  return { spots: pits.length, sent: sent.ok, reply: sent.status };
 }
+
+/* Cron runs on UTC and ignores the clocks changing, so it fires at both hours
+   that can be 8am in Chicago and only the one that is goes ahead. */
+const isEightInChicago = ms => new Intl.DateTimeFormat('en-US',
+  { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' }).format(new Date(ms)) === '08';
 
 export default {
   async fetch(request, env) {
@@ -553,30 +505,31 @@ export default {
       }
     }
 
-    /* A dry run of the watch, so the thing that only fires once a day can
+    /* A dry run of the watch, so the thing that only fires once a week can
        be looked at now. It reads the city and your marks and reports what
        it would send — it never mails and never writes the seen list, so it
-       is safe to open and cannot silence tomorrow's alert. */
+       is safe to open and changes nothing about Saturday.
+       ?preview=1 shows the email itself. */
     if (pathname === '/api/watch') {
       const q = new URL(request.url).searchParams;
 
-      /* One email, now, saying nothing but "this works". It touches no
-         state, so it cannot spend the first real run, and it hands back
-         whatever Resend replied — which is the whole point, because a
-         rejected key or an unverified address fails with a reason. */
+      /* This week's mission as an email, now. It touches no state, and it
+         hands back whatever Resend replied, because a rejected key or an
+         unverified address fails with a reason worth reading. */
       if (q.get('test') === '1') {
         if (!canSend(env))
           return json({ sent: false, why: 'not configured', ...diagnose(env) }, 409);
         const wait = await tooSoon(env);
         if (wait) return json({ sent: false, why: `wait ${wait}s between sends` }, 429);
-        const r = await sendMail(env, 'Stump · test',
-          'This is the test message from /api/watch?test=1.\n\n' +
-          'If you are reading it, the nightly watch can reach you.\n');
+        let mail;
+        try { ({ mail } = await compose(env, origin)); }
+        catch (err) { return json({ sent: false, error: String(err && err.message || err) }, 502); }
+        const r = await sendMail(env, { ...mail, subject: '[Test] ' + mail.subject });
         return json({ sent: r.ok, resendStatus: r.status, resendSaid: r.body,
                       ...diagnose(env) }, r.ok ? 200 : 502);
       }
 
-      /* The cron's own job, on demand, rather than waiting for 8am. This
+      /* The cron's own job, on demand, rather than waiting for Saturday. This
          one does write state — it is the real run, not a rehearsal. */
       if (q.get('run') === '1') {
         if (!canSend(env))
@@ -591,29 +544,22 @@ export default {
       }
 
       try {
-        const { pits } = await pitsWorthAVisit(env);
-        const raw = env.MARKS ? await env.MARKS.get(SEEN_KEY) : null;
-        /* The same reading of the seen list the real run makes: one that was
-           never seeded counts for nothing, and the next mail is the
-           introduction. This used to subtract it anyway and promise a list
-           that the real run would not have sent. */
-        let seen = null;
-        try { seen = raw ? JSON.parse(raw) : null; } catch { seen = null; }
-        const seeded = Boolean(seen && Array.isArray(seen.ids) && seen.seeded === true);
-        const known = seeded ? seen.ids : [];
-        const fresh = pits.filter(s => !known.includes(s.id));
+        const { pits, skipped, known, mail } = await compose(env, origin);
+        if (q.get('preview') === '1')
+          return new Response(mail.html, {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+          });
         return json({
           dryRun: true,
           configured: canSend(env),
-          // an unconfigured run leaves this false, so the next configured
-          // one still gets to introduce itself
-          seeded,
-          watching: pits.length,
-          alreadyTold: seeded ? known.length : 0,
-          wouldSend: !seeded ? firstMail(pits, origin)
-            : fresh.length ? mailFor(fresh, origin) : null,
-          pits: fresh.map(s => ({ id: s.id, address: s.address, closed: s.closed })),
-          // add ?test=1 to send one now, or ?run=1 to do the cron's job early
+          sends: 'Saturdays at 8am Chicago time',
+          spots: pits.map(s => ({ id: s.id, address: s.address, closed: s.closed,
+                                  fresh: !known.includes(s.id) })),
+          leftOff: skipped.map(({ site, planted }) =>
+            ({ id: site.id, address: site.address, plantedNearby: planted })),
+          wouldSend: { subject: mail.subject, body: mail.body },
+          // add ?preview=1 to see it, ?test=1 to send one now, or ?run=1 to
+          // do the cron's job early
           diagnostics: diagnose(env)
         });
       } catch (err) {
@@ -625,6 +571,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    if (event.scheduledTime && !isEightInChicago(event.scheduledTime)) return;
     // the Worker's own hostname is not in scope here, so the links in the
     // mail need it configured; the workers.dev URL is a fine default
     const origin = env.PUBLIC_ORIGIN || 'https://stump.hudetz.workers.dev';

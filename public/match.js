@@ -4,7 +4,7 @@
    Which of the city's removals count as an empty pit, and what counts as a
    planting request already covering one. Both the page and the Worker have
    to answer those two questions the same way — the page to draw the map,
-   the Worker to decide whether a nightly alert is worth sending — and two
+   the Worker to decide which spots go in the Saturday email — and two
    copies of a rule this fiddly would drift within a month.
 
    So it lives here, once, and is loaded twice:
@@ -70,7 +70,7 @@ function siteFrom(r){
     address: r.street_number + ' ' + street,
     zip: r.zip_code || '60657',
     lat: +r.latitude, lng: +r.longitude,
-    closed: r.closed_date
+    closed: r.closed_date, asked: r.created_date || r.closed_date
   };
 }
 
@@ -170,10 +170,21 @@ function unaskedPits(removals, plantings){
   return sites.filter(s => !nearbyIn(s, open, 1).length);
 }
 
+/* New trees that have gone in beside a pit since its removal was asked for.
+   Stricter than the map, on purpose: the pit next door may still be empty,
+   so the map keeps it, but it is not worth sending someone across the ward.
+   A repeat request closes when the city merges it, not when a tree goes in. */
+function plantedSince(site, plantings){
+  const done = (plantings || [])
+    .filter(p => !isRepeat(p) && !isOpenRequest(p) && p.closed_date > site.asked)
+    .map(plantFrom).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  return nearbyIn(site, done);
+}
+
 /* Loaded as a classic script by the page (these become globals) and as a
    module by the Worker's bundler. The guard is what lets one file do both;
    see the note at the top. */
 if (typeof module !== 'undefined' && module.exports){
   module.exports = { FT_PER_MI, DUP_FT, DUP_NUMBERS, rad, milesBetween, normAddr,
-    titleCase, siteFrom, plantFrom, isOpenRequest, isRepeat, nearbyIn, splitSites, unaskedPits };
+    titleCase, siteFrom, plantFrom, isOpenRequest, isRepeat, nearbyIn, splitSites, unaskedPits, plantedSince };
 }
