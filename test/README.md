@@ -29,7 +29,7 @@ Screenshots land in `test/vendor/` alongside the libraries, gitignored.
 
 `wlog.mjs` and `watch.mjs` are different: plain Node tests of the Worker, no
 browser, a couple of seconds each. `wlog` covers `clean` and `merge`; `watch`
-drives the Saturday email with the city's API and Resend stubbed, and prints
+drives the Saturday email with the city's API and the mail service stubbed, and prints
 the email it would have sent so the wording can be read rather than guessed
 at. Both import a copy of `src/worker.js` written into `src/` — it has to be
 there, because the Worker imports `../public/match.js` by relative path and a

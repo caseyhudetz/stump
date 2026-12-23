@@ -60,7 +60,7 @@ First run fetches the map libraries from npm into `test/vendor/`
 API and the map libraries, and **print what they found rather than asserting
 silently** — the output is meant to be read, and a suite ends with `page
 errors: none` when it passed. `wlog` and `watch` are plain Node tests of the
-Worker (merge logic, and the Saturday email with the city and Resend stubbed);
+Worker (merge logic, and the Saturday email with the city and the mail service stubbed);
 they need no browser and run in seconds. `chk` is a one-second syntax check;
 run it after every edit before anything slower.
 
@@ -96,23 +96,22 @@ value.
 
     ?preview=1  shows the email as a page. Sends nothing.
     ?test=1     sends this week's mission now, marked [Test], and hands back
-                Resend's own status and body. Touches no state.
+                what the mail service said. Touches no state.
     ?run=1      does the cron's job immediately, state and all.
 
 The last two are spaced five minutes apart via a KV timestamp. That is courtesy, not
 security: the only address either can reach is the configured one.
 
-Delivery is Resend. Two things must be set on the Worker, and neither belongs
-in the repo:
+Delivery is Cloudflare's `send_email` binding (`EMAIL`), so there is no API key.
+It sends from `NOTIFY_FROM`, on hearabouts.fyi because that domain is set up
+for mail in this account, and only to addresses verified under Email Routing.
+The recipient is `NOTIFY_TO`, a secret on the Worker because this repo is
+public:
 
-    wrangler secret put RESEND_API_KEY
-    wrangler secret put NOTIFY_TO         # the address to mail
+    wrangler secret put NOTIFY_TO
 
-`NOTIFY_FROM` defaults to `onboarding@resend.dev`, which Resend will send
-from without you owning a domain, but only to a **verified** address — so
-`NOTIFY_TO` has to be the one confirmed on the Resend account. With either
-secret missing the watch still runs and simply has nowhere to send; that is
-a supported state, logged, not a failure.
+Without it the run still happens and simply has nowhere to send, which is a
+supported state, not a failure.
 
 ## Short lives — `/api/patterns`
 

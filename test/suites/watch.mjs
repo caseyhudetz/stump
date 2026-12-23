@@ -42,20 +42,20 @@ const asked = [
   planting('P-DUP', 504, 'Roscoe', 60, 20, 41.94308, -87.641, { duplicate: true }) // F: merged, no tree
 ];
 
-let mails = [], reply = 200, city = 200, removals = base;
-globalThis.fetch = async (url, opts) => {
+let mails = [], refuse = false, city = 200, removals = base;
+globalThis.fetch = async url => {
   const u = decodeURIComponent(String(url)).replace(/\+/g, ' ');
-  if (u.includes('api.resend.com')){
-    mails.push(JSON.parse(opts.body));
-    return new Response(reply === 200 ? '{"id":"stub"}' : '{"message":"not verified"}', { status: reply });
-  }
   return new Response(JSON.stringify(/Tree Planting Request/.test(u) ? asked : removals), { status: city });
 };
 const kv = seed => { const m = new Map(Object.entries(seed || {}));
   return { get: async k => m.has(k) ? m.get(k) : null, put: async (k, v) => { m.set(k, v); }, all: m }; };
 const marks = { 'marks:v1': JSON.stringify({ D: { state: 'tree', at: iso(1) + 'Z' } }) };
+const EMAIL = { send: async m => {
+  if (refuse) throw Object.assign(new Error('not verified'), { code: 'E_RECIPIENT_NOT_ALLOWED' });
+  mails.push(m); return { messageId: 'stub' };
+} };
 const env = (seed, more) => ({ MARKS: kv({ ...marks, ...seed }),
-  RESEND_API_KEY: 'stub', NOTIFY_TO: 'you@example.com', ...more });
+  EMAIL, NOTIFY_FROM: 'stump@example.com', NOTIFY_TO: 'you@example.com', ...more });
 const fire = async (e, when) => { const held = [];
   await worker.scheduled(when ? { scheduledTime: Date.parse(when) } : {}, e, { waitUntil: p => held.push(p) });
   await Promise.all(held); };
@@ -111,10 +111,10 @@ check('a second one straight after waits', (await get(e, '?test=1')).status === 
 console.log('\n=== when it goes wrong ===');
 const bare = { MARKS: kv({}), NOTIFY_TO: ' you@example.com ' };
 mails = []; await fire(bare);
-check('no key: sends nothing, remembers nothing', !mails.length && !bare.MARKS.all.has('watched:v1'));
+check('no mail binding: sends nothing, remembers nothing', !mails.length && !bare.MARKS.all.has('watched:v1'));
 t = await (await get(bare, '?test=1')).json();
-check('and names what is missing', t.RESEND_API_KEY === 'missing' && /WHITESPACE/.test(t.NOTIFY_TO));
-reply = 403; e = env(); t = await get(e, '?run=1'); const said = await t.json();
-check('Resend refusing is reported and not remembered', said.sent === false && said.reply === 403 && !e.MARKS.all.has('watched:v1'));
-reply = 200; city = 503; e = env(); mails = []; await fire(e);
+check('and names what is missing', t.EMAIL === 'missing' && /WHITESPACE/.test(t.NOTIFY_TO));
+refuse = true; e = env(); t = await get(e, '?run=1'); const said = await t.json();
+check('a refused send is reported and not remembered', said.sent === false && /E_RECIPIENT_NOT_ALLOWED/.test(said.said) && !e.MARKS.all.has('watched:v1'));
+refuse = false; city = 503; e = env(); mails = []; await fire(e);
 check('city down: no email, no crash', !mails.length && (await get(e)).status === 502);

@@ -390,7 +390,7 @@ async function told(env){
   } catch { return []; }
 }
 
-const canSend = env => Boolean(env.RESEND_API_KEY && env.NOTIFY_TO);
+const canSend = env => Boolean(env.EMAIL && env.NOTIFY_TO && env.NOTIFY_FROM);
 
 /* Enough to debug a secret without printing one. When the Worker says it
    cannot send, the useful questions are: does it see the binding at all,
@@ -413,13 +413,13 @@ function mask(v){
 
 const diagnose = env => ({
   bindingsTheWorkerCanSee: Object.keys(env).sort(),
-  RESEND_API_KEY: mask(env.RESEND_API_KEY),
+  EMAIL: env.EMAIL ? 'connected' : 'missing',
   NOTIFY_TO: mask(env.NOTIFY_TO),
-  NOTIFY_FROM: env.NOTIFY_FROM ? mask(env.NOTIFY_FROM) : 'unset (defaults to onboarding@resend.dev)'
+  NOTIFY_FROM: mask(env.NOTIFY_FROM)
 });
 
 /* Sending twice a minute by accident is not a security problem — the only
-   address it can reach is the owner's — but it is rude to Resend and to the
+   address it can reach is the owner's — but it is rude to the
    inbox, so the two endpoints that actually send are spaced out. KV is
    eventually consistent, so this is a courtesy, not a gate. */
 const SEND_GAP_MS = 5 * 60 * 1000;
@@ -432,34 +432,25 @@ async function tooSoon(env){
   return false;
 }
 
-/* Resend, because it will send to a verified address without you owning a
-   domain. Missing key or address is not an error: the watch simply has
-   nowhere to send, says so in the log, and the rest still runs. */
+/* Cloudflare's own mail binding, so there is no key to store or rotate. It
+   can only reach addresses verified in the Cloudflare account, which is the
+   one person this is for. No address set is not an error: the run has
+   nowhere to send, says so in the log, and the rest still works. */
 async function sendMail(env, { subject, body, html }){
-  if (!canSend(env)){
-    console.log('watch: nothing to send to (set RESEND_API_KEY and NOTIFY_TO)');
-    return { ok: false, status: null, body: 'not configured' };
+  if (!canSend(env)) return { ok: false, said: 'not configured' };
+  try {
+    const r = await env.EMAIL.send({
+      from: { email: env.NOTIFY_FROM, name: 'Stump' },
+      to: env.NOTIFY_TO.trim(),
+      subject, text: body, html
+    });
+    return { ok: true, said: (r && r.messageId) || 'accepted' };
+  } catch (err) {
+    // carried back so the test endpoint can show it, rather than swallowed
+    const said = [err && err.code, err && err.message].filter(Boolean).join(': ').slice(0, 400);
+    console.log('watch: send failed', said);
+    return { ok: false, said };
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      authorization: 'Bearer ' + env.RESEND_API_KEY,
-      'content-type': 'application/json'
-    },
-    body: JSON.stringify({
-      from: env.NOTIFY_FROM || 'Stump <onboarding@resend.dev>',
-      to: [env.NOTIFY_TO],
-      subject,
-      text: body,
-      html
-    })
-  });
-  const reply = await res.text();
-  if (!res.ok) console.log('watch: send failed', res.status, reply);
-  // the reply is carried back so the test endpoint can show it: an
-  // unverified address or a bad key fails with a message worth reading,
-  // and swallowing it is how this stayed a mystery for a day
-  return { ok: res.ok, status: res.status, body: reply.slice(0, 400) };
 }
 
 async function runWatch(env, origin){
@@ -477,7 +468,7 @@ async function runWatch(env, origin){
     await env.MARKS.put(SEEN_KEY,
       JSON.stringify({ at: new Date().toISOString(), seeded: true, ids }));
   }
-  return { spots: pits.length, sent: sent.ok, reply: sent.status };
+  return { spots: pits.length, sent: sent.ok, said: sent.said };
 }
 
 /* Cron runs on UTC and ignores the clocks changing, so it fires at both hours
@@ -514,8 +505,8 @@ export default {
       const q = new URL(request.url).searchParams;
 
       /* This week's mission as an email, now. It touches no state, and it
-         hands back whatever Resend replied, because a rejected key or an
-         unverified address fails with a reason worth reading. */
+         hands back what the mail service said, because an unverified address
+         fails with a reason worth reading. */
       if (q.get('test') === '1') {
         if (!canSend(env))
           return json({ sent: false, why: 'not configured', ...diagnose(env) }, 409);
@@ -525,7 +516,7 @@ export default {
         try { ({ mail } = await compose(env, origin)); }
         catch (err) { return json({ sent: false, error: String(err && err.message || err) }, 502); }
         const r = await sendMail(env, { ...mail, subject: '[Test] ' + mail.subject });
-        return json({ sent: r.ok, resendStatus: r.status, resendSaid: r.body,
+        return json({ sent: r.ok, said: r.said,
                       ...diagnose(env) }, r.ok ? 200 : 502);
       }
 

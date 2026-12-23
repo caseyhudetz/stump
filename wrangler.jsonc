@@ -21,12 +21,16 @@
 
   // Where the links in that mail point. Set to the real hostname.
   "vars": {
-    "PUBLIC_ORIGIN": "https://stump.hudetz.workers.dev"
+    "PUBLIC_ORIGIN": "https://stump.hudetz.workers.dev",
+    "NOTIFY_FROM": "stump@hearabouts.fyi"
   },
 
-  // NOTIFY_TO and RESEND_API_KEY are secrets, not vars — see test/README
-  // and CLAUDE.md. Without them the watch runs and simply has nowhere to
-  // send, which is a supported state, not a failure.
+  // Cloudflare sends the Saturday email itself, so there is no API key. The
+  // sender has to be on a domain set up for mail in this account. Who it goes
+  // to is NOTIFY_TO, a secret only because this repo is public.
+  "send_email": [
+    { "name": "EMAIL", "allowed_sender_addresses": ["stump@hearabouts.fyi"] }
+  ],
 
   // Shared storage for reports. One key holds every mark, merged per site
   // by timestamp, so several people can survey at once without overwriting
